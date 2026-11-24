@@ -1,34 +1,36 @@
 
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
+import { randomBytes } from "crypto";
 
 import { connectDB } from "../../../../lib/mongodb";
 import Classroom from "../../../../models/Classroom";
 import User from "../../../../models/User";
-import redis from "@/lib/redis";
 import { authOptions } from "../../../../lib/auth";
-
-const CACHE_KEY = "public:classrooms";
-const CACHE_TTL = 60;
+import { invalidateClassroomCache } from "../../../../lib/classroom-cache";
 
 function generateCode() {
-  return (
-    "CLS-" +
-    Math.random()
-      .toString(36)
-      .substring(2, 8)
-      .toUpperCase()
-  );
+  return `CLS-${randomBytes(4).toString("hex").toUpperCase()}`;
+}
+
+async function generateUniqueCode() {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateCode();
+
+    if (!(await Classroom.exists({ code }))) {
+      return code;
+    }
+  }
+
+  throw new Error("Unable to generate unique classroom code");
 }
 
 export async function POST(request) {
   try {
+    // 1. Connect to MongoDB
     await connectDB();
 
-    // -----------------------------------------
-    // 1. Authentication
-    // -----------------------------------------
-
+    // 2. Authentication
     const session = await getServerSession(authOptions);
 
     if (!session?.user?.id) {
@@ -37,16 +39,11 @@ export async function POST(request) {
           success: false,
           message: "You must be logged in",
         },
-        {
-          status: 401,
-        }
+        { status: 401 }
       );
     }
 
-    // -----------------------------------------
-    // 2. Find user
-    // -----------------------------------------
-
+    // 3. Find authenticated user
     const user = await User.findById(session.user.id);
 
     if (!user) {
@@ -55,224 +52,139 @@ export async function POST(request) {
           success: false,
           message: "User not found",
         },
-        {
-          status: 404,
-        }
+        { status: 404 }
       );
     }
 
-    // -----------------------------------------
-    // 3. Read request body
-    // -----------------------------------------
+    // 4. Parse request body
+    let body;
 
-    const {
-      name,
-      description,
-      privacy,
-    } = await request.json();
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid JSON body",
+        },
+        { status: 400 }
+      );
+    }
 
-    // -----------------------------------------
-    // 4. Validation
-    // -----------------------------------------
+    const { name, description, privacy } = body || {};
 
-    if (!name?.trim()) {
+    // 5. Validate classroom name
+    if (typeof name !== "string" || !name.trim()) {
       return NextResponse.json(
         {
           success: false,
           message: "Classroom name is required",
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
 
+    if (name.trim().length > 100) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Classroom name cannot exceed 100 characters",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 6. Validate description
+    if (
+      description !== undefined &&
+      typeof description !== "string"
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid description",
+        },
+        { status: 400 }
+      );
+    }
+
+    // 7. Validate privacy
     if (!["public", "private"].includes(privacy)) {
       return NextResponse.json(
         {
           success: false,
           message: "Invalid classroom privacy",
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
 
-    // -----------------------------------------
-    // 5. Generate private classroom code
-    // -----------------------------------------
-
+    // 8. Generate unique code for private classroom
     let code;
 
     if (privacy === "private") {
-      code = generateCode();
+      try {
+        code = await generateUniqueCode();
+      } catch (error) {
+        console.error("Classroom code generation failed:", error);
 
-      while (await Classroom.exists({ code })) {
-        code = generateCode();
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Could not generate classroom code",
+          },
+          { status: 503 }
+        );
       }
     }
 
-    // -----------------------------------------
-    // 6. Create classroom in MongoDB
-    // -----------------------------------------
-
+    // 9. Create classroom in MongoDB
     const classroom = await Classroom.create({
       name: name.trim(),
-
-      description:
-        description?.trim() || "",
-
+      description: description?.trim() || "",
       host: user._id,
-
       privacy,
-
       ...(code && { code }),
-
       members: [user._id],
     });
 
     console.log(
-      "✅ Classroom created:",
+      "Classroom created:",
       classroom._id.toString()
     );
 
-    // -----------------------------------------
-    // 7. Update Redis only for public classroom
-    // -----------------------------------------
-
-    if (classroom.privacy === "public") {
+    // 10. Invalidate public classroom cache
+    if (privacy === "public") {
       try {
-        console.log(
-          "⚡ Updating public classroom cache..."
-        );
-
-        const cached = await redis.get(CACHE_KEY);
-
-        let classrooms = [];
-
-        // Redis may return string OR already parsed value
-        if (cached) {
-          if (typeof cached === "string") {
-            try {
-              classrooms = JSON.parse(cached);
-            } catch (parseError) {
-              console.warn(
-                "⚠️ Invalid Redis cache. Resetting cache."
-              );
-
-              classrooms = [];
-            }
-          } else if (Array.isArray(cached)) {
-            classrooms = cached;
-          }
-        }
-
-        // -----------------------------------------
-        // 8. Prepare classroom for public cache
-        // -----------------------------------------
-
-        const publicClassroom = {
-          _id: classroom._id.toString(),
-
-          name: classroom.name,
-
-          description: classroom.description,
-
-          privacy: classroom.privacy,
-
-          members: classroom.members.map((id) =>
-            id.toString()
-          ),
-
-          host: {
-            _id: user._id.toString(),
-            name: user.name,
-            image: user.image || null,
-          },
-
-          createdAt: classroom.createdAt,
-          updatedAt: classroom.updatedAt,
-        };
-
-        // -----------------------------------------
-        // 9. Remove duplicate
-        // -----------------------------------------
-
-        classrooms = classrooms.filter(
-          (item) =>
-            String(item?._id) !==
-            String(publicClassroom._id)
-        );
-
-        // -----------------------------------------
-        // 10. Newest classroom first
-        // -----------------------------------------
-
-        classrooms.unshift(publicClassroom);
-
-        // -----------------------------------------
-        // 11. Save cache
-        // -----------------------------------------
-
-        await redis.set(
-          CACHE_KEY,
-          JSON.stringify(classrooms),
-          {
-            EX: CACHE_TTL,
-          }
-        );
-
-        console.log(
-          "✅ Public classroom cache updated"
-        );
-      } catch (redisError) {
-        // -----------------------------------------
-        // Redis failure should NOT fail classroom creation
-        // -----------------------------------------
-
+        await invalidateClassroomCache();
+        console.log("Public classroom cache invalidated");
+      } catch (cacheError) {
+        // Classroom creation must not fail because Redis is unavailable.
         console.error(
-          "⚠️ Redis cache update failed:",
-          redisError
+          "Public classroom cache invalidation failed:",
+          cacheError
         );
       }
     }
 
- 
+    // 11. Success response
     return NextResponse.json(
       {
         success: true,
-
-        message:
-          "Classroom created successfully",
-
+        message: "Classroom created successfully",
         classroom,
       },
-      {
-        status: 201,
-      }
+      { status: 201 }
     );
   } catch (error) {
-    console.error(
-      "❌ CREATE CLASSROOM ERROR:",
-      error
-    );
+    console.error("CREATE CLASSROOM ERROR:", error);
 
     return NextResponse.json(
       {
         success: false,
-
-        message:
-          "Failed to create classroom",
-
-        error:
-          error instanceof Error
-            ? error.message
-            : String(error),
+        message: "Failed to create classroom",
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }

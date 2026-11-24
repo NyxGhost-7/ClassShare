@@ -1,72 +1,30 @@
 
 import { NextResponse } from "next/server";
+import {
+  readClassroomCache,
+  writeClassroomCache,
+  fetchPublicClassroomsFromDB,
+  serializeClassroom,
+} from "../../../../lib/classroom-cache";
 
-import { after } from "next/server";
-import { connectDB } from "../../../../lib/mongodb";
-import Classroom from "../../../../models/Classroom";
-import redis from "@/lib/redis";
+function filterClassrooms(classrooms, search) {
+  const value = search.toLowerCase();
+  const looksLikeId = /^[a-f\d]{24}$/i.test(search);
 
-const CACHE_KEY = "public:classrooms";
-const CACHE_TTL = 60;
+  return classrooms.filter((classroom) => {
+    if (classroom.name?.toLowerCase().includes(value)) return true;
 
-// Escape special regex characters
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+    if (classroom.code?.toLowerCase().includes(value)) return true;
 
-// Get all public classrooms from MongoDB
-async function getPublicClassrooms() {
-  return Classroom.find({
-    privacy: "public",
-  })
-    .populate("host", "name image")
-    .sort({ createdAt: -1 })
-    .lean();
-}
+    if (
+      looksLikeId &&
+      String(classroom._id).toLowerCase() === value
+    ) {
+      return true;
+    }
 
-// Get classroom from MongoDB by search
-async function searchMongoDB(search) {
-  await connectDB();
-
-  if (!search) {
-    return getPublicClassrooms();
-  }
-
-  const regex = new RegExp(escapeRegex(search), "i");
-
-  return Classroom.find({
-    privacy: "public",
-    $or: [
-      { name: regex },
-      { code: regex },
-      { _id: search.match(/^[a-f\d]{24}$/i) ? search : null },
-    ],
-  })
-    .populate("host", "name image")
-    .sort({ createdAt: -1 })
-    .lean();
-}
-
-// Save classrooms in Redis
-async function updateRedisCache(classrooms) {
-  await redis.set(
-    CACHE_KEY,
-    JSON.stringify(classrooms),
-    { ex: CACHE_TTL }
-  );
-}
-
-// Read Redis cache
-async function getRedisCache() {
-  const data = await redis.get(CACHE_KEY);
-
-  if (data === null || data === undefined) {
-    return null;
-  }
-
-  return typeof data === "string"
-    ? JSON.parse(data)
-    : data;
+    return false;
+  });
 }
 
 export async function GET(request) {
@@ -74,79 +32,51 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const search = searchParams.get("search")?.trim() || "";
 
-    let cachedClassrooms = null;
+    let classrooms = null;
+    let source = "mongodb";
 
-    // STEP 1: Search Redis
+    // 1. Read Redis
     try {
-      cachedClassrooms = await getRedisCache();
+      classrooms = await readClassroomCache();
+
+      if (classrooms !== null) {
+        source = "redis";
+        console.log("REDIS CACHE HIT");
+      }
     } catch (error) {
       console.error("REDIS GET ERROR:", error);
+      classrooms = null;
     }
 
-    if (cachedClassrooms !== null) {
-      console.log("REDIS CACHE HIT");
-
-      // STEP 2: Search inside Redis data
-      const filteredClassrooms = search
-        ? cachedClassrooms.filter((classroom) => {
-            const value = search.toLowerCase();
-
-            return (
-              classroom.name?.toLowerCase().includes(value) ||
-              classroom.code?.toLowerCase().includes(value) ||
-              classroom._id?.toString() === search
-            );
-          })
-        : cachedClassrooms;
-
-      // If found in Redis, return immediately
-      if (filteredClassrooms.length > 0 || !search) {
-        return NextResponse.json({
-          success: true,
-          classrooms: filteredClassrooms,
-          source: "redis",
-        });
-      }
-
-      console.log("CLASSROOM NOT FOUND IN REDIS");
-    } else {
+    // 2. Cache miss → MongoDB
+    if (classrooms === null) {
       console.log("REDIS CACHE MISS");
-    }
 
-    // STEP 3: Search MongoDB if Redis misses
-    console.log("SEARCHING MONGODB...");
+      const docs = await fetchPublicClassroomsFromDB();
 
-    const classrooms = await searchMongoDB(search);
+      classrooms = docs.map(serializeClassroom);
 
-    // STEP 4: Update Redis cache
-    // Only cache the complete public classroom list.
-    if (!search) {
+      // 3. Store full list in Redis
       try {
-        await updateRedisCache(classrooms);
+        await writeClassroomCache(classrooms);
         console.log("REDIS CACHE UPDATED");
       } catch (error) {
         console.error("REDIS SET ERROR:", error);
       }
-    } else if (classrooms.length > 0) {
-      // Refresh the complete cache in background
-      after(async () => {
-        try {
-          const allClassrooms = await getPublicClassrooms();
-          await updateRedisCache(allClassrooms);
-          console.log("REDIS CACHE REFRESHED");
-        } catch (error) {
-          console.error("BACKGROUND CACHE ERROR:", error);
-        }
-      });
     }
 
-    // STEP 5: Return MongoDB result
+    // 4. Search
+    const filteredClassrooms = search
+      ? filterClassrooms(classrooms, search)
+      : classrooms;
+
+    // 5. Response
     return NextResponse.json({
       success: true,
-      classrooms,
-      source: "mongodb",
+      count: filteredClassrooms.length,
+      classrooms: filteredClassrooms,
+      source,
     });
-
   } catch (error) {
     console.error("PUBLIC CLASSROOM API ERROR:", error);
 

@@ -32,8 +32,10 @@ export default function Home() {
           data?.message || "Failed to load public classrooms"
         );
       }
-
+console.log("API CLASSROOMS:", data.classrooms);
+console.log("CLASSROOM COUNT:", data.classrooms?.length);
       setClassrooms(
+        
         Array.isArray(data?.classrooms)
           ? data.classrooms
           : []
@@ -129,7 +131,10 @@ export default function Home() {
           loading={loading}
           error={error}
           classrooms={classrooms}
-          loadPublicClassrooms={() => loadPublicClassrooms()}
+          loadPublicClassrooms={() => {
+  const controller = new AbortController();
+  return loadPublicClassrooms(controller.signal);
+}}
         />
       </section>
 
