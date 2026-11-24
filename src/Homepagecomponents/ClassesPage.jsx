@@ -42,14 +42,17 @@ const ClassesPage = ({loading , classrooms,error, loadPublicClassrooms}) => {
         {!loading &&
           !error &&
           classrooms.length > 0 && (
-            <div className="mt-10 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {classrooms.map((classroom) => (
-                <PublicClassroomCard key={classroom._id}  classroom={classroom}    onOpen={() =>  router.push( `/classroom/${classroom._id}`
-                    )
-                  }
-                />
-              ))}
-            </div>
+           <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+  {classrooms.map((classroom) => (
+    <PublicClassroomCard
+      key={classroom._id}
+      classroom={classroom}
+      onOpen={() =>
+        router.push(`/classroom/${classroom._id}`)
+      }
+    />
+  ))}
+</div>
           )}
       </section>
   )

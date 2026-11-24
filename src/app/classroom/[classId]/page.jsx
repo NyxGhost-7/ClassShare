@@ -10,6 +10,34 @@ import ClassRoomNotFound from "@/classroompage/ClassRoomNotFound";
 import Loading from "@/Homepagecomponents/Loading";
 import { Copyleft } from "lucide-react";
 
+async function parseApiResponse(response, endpoint) {
+  const text = await response.text();
+
+  let data;
+
+  try {
+    data = JSON.parse(text);
+  } catch {
+    console.error("INVALID API RESPONSE:", {
+      endpoint,
+      status: response.status,
+      response: text.slice(0, 500),
+    });
+
+    throw new Error(
+      `${endpoint} returned an invalid JSON response (${response.status})`
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data?.message || `${endpoint} failed (${response.status})`
+    );
+  }
+
+  return data;
+}
+
 export default function ClassroomPage() {
   const params = useParams();
   
@@ -28,15 +56,24 @@ export default function ClassroomPage() {
     try {
       setLoading(true);
 
+      const resourceResponse = await fetch(
+        `/api/resource?classroomId=${classroomId}`,
+        {
+          cache: "no-store",
+        }
+      );
+      console.log(resourceResponse)
       const classroomResponse = await fetch(
         `/api/classroom?id=${classroomId}`,
         {
           cache: "no-store",
         }
       );
-
-      const classroomData = await classroomResponse.json();
-
+      console.log(classroomResponse)
+     const classroomData = await parseApiResponse(
+  classroomResponse,
+  "/api/classroom"
+);
       if (!classroomResponse.ok) {
         console.error(
           classroomData.message || "Failed to load classroom"
@@ -48,15 +85,18 @@ export default function ClassroomPage() {
 
       setClassroom(classroomData.classroom);
 
-      const resourceResponse = await fetch(
-        `/api/resource?classroomId=${classroomId}`,
-        {
-          cache: "no-store",
-        }
-      );
+      // const resourceResponse = await fetch(
+      //   `/api/resource?classroomId=${classroomId}`,
+      //   {
+      //     cache: "no-store",
+      //   }
+      // );
+      // console.log(res)
 
-      const resourceData = await resourceResponse.json();
-
+     const resourceData = await parseApiResponse(
+  resourceResponse,
+  "/api/resource"
+);
       if (!resourceResponse.ok) {
         console.error(
           resourceData.message || "Failed to load resources"
