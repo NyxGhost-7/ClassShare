@@ -56,147 +56,108 @@ function getResourceType(file) {
 }
 
 
+
 async function uploadToCloudinary(
   buffer,
   resourceType,
   originalFileName
 ) {
-
-
   let cloudinaryResourceType = "raw";
 
-  // IMAGE
-  if (resourceType === "image") {
+  if (resourceType === "image" || resourceType === "pdf") {
     cloudinaryResourceType = "image";
-  }
-
-  // PDF
-  else if (resourceType === "pdf") {
-    cloudinaryResourceType = "pdf";
-  }
-
-  // VIDEO
-  else if (resourceType === "video") {
+  } else if (resourceType === "video") {
     cloudinaryResourceType = "video";
   }
 
   let publicId;
 
-  /*
-   * RAW FILES ONLY
-   *
-   * Examples:
-   * document.docx
-   * presentation.pptx
-   *
-   * → document-1750000000000.docx
-   * → presentation-1750000000000.pptx
-   *
-   * IMPORTANT:
-   * PDF is NOT handled here because PDF is uploaded
-   * as an image resource.
-   */
-
   if (cloudinaryResourceType === "raw") {
-    const extension =
-      originalFileName.includes(".")
-        ? "." +
-          originalFileName
-            .split(".")
-            .pop()
-            .toLowerCase()
-        : "";
-
-    const baseName =
-      originalFileName
-        .replace(/\.[^/.]+$/, "")
-        .replace(
-          /[^a-zA-Z0-9-_]/g,
-          "-"
-        )
-        .replace(/-+/g, "-")
-        .replace(/^-|-$/g, "");
-
-    publicId =
-      `${baseName || "file"}-${Date.now()}${extension}`;
+    publicId = createPublicId(originalFileName);
   }
 
-  console.log(
-    "CLOUDINARY RESOURCE TYPE:",
-    cloudinaryResourceType
+  // Read the same configuration used by Cloudinary SDK
+  const config = cloudinary.config();
+
+  if (
+    !config.cloud_name ||
+    !config.api_key ||
+    !config.api_secret
+  ) {
+    throw new Error("Cloudinary credentials are missing");
+  }
+
+  // Multipart request
+  const formData = new FormData();
+
+  formData.append(
+    "file",
+    new Blob([buffer]),
+    originalFileName
   );
 
-  console.log(
-    "CLOUDINARY PUBLIC ID:",
-    publicId
-  );
+  formData.append("folder", "classshare/resources");
 
-  return new Promise(
-    (resolve, reject) => {
-      const uploadStream =
-        cloudinary.uploader.upload_stream(
-          {
-            folder:
-              "classshare/resources",
+  if (publicId) {
+    formData.append("public_id", publicId);
+  } else {
+    formData.append("use_filename", "true");
+    formData.append("unique_filename", "true");
+  }
 
-            resource_type:
-              cloudinaryResourceType,
+  // Server-side Basic Authentication
+  const credentials = Buffer.from(
+    `${config.api_key}:${config.api_secret}`
+  ).toString("base64");
 
-            /*
-             * Only RAW files get our custom
-             * public_id.
-             *
-             * PDF/image/video let Cloudinary
-             * generate the public_id.
-             */
+  const endpoint =
+    `https://api.cloudinary.com/v1_1/${config.cloud_name}/${cloudinaryResourceType}/upload`;
 
-            ...(publicId && {
-              public_id: publicId,
-            }),
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${credentials}`
+    },
+    body: formData
+  });
 
-            use_filename:
-              cloudinaryResourceType !== "raw",
+  const responseText = await response.text();
 
-            unique_filename:
-              cloudinaryResourceType !== "raw",
-          },
+  let result;
 
-          (error, result) => {
-            if (error) {
-              console.error(
-                "CLOUDINARY UPLOAD ERROR:",
-                error
-              );
+  try {
+    result = JSON.parse(responseText);
+  } catch {
+    result = null;
+  }
 
-              reject(error);
-              return;
-            }
+  if (!response.ok) {
+    const cloudinaryError =
+      response.headers.get("x-cld-error");
 
-            console.log(
-              "CLOUDINARY UPLOAD RESULT:",
-              {
-                resource_type:
-                  result.resource_type,
+    console.error("CLOUDINARY RAW RESPONSE:", {
+      status: response.status,
+      statusText: response.statusText,
+      cloudinaryError,
+      responseBody: responseText.slice(0, 2000)
+    });
 
-                secure_url:
-                  result.secure_url,
+    throw new Error(
+      cloudinaryError ||
+      result?.error?.message ||
+      `Cloudinary HTTP ${response.status}`
+    );
+  }
 
-                public_id:
-                  result.public_id,
+  console.log("CLOUDINARY SUCCESS:", {
+    publicId: result.public_id,
+    resourceType: result.resource_type,
+    secureUrl: result.secure_url
+  });
 
-                format:
-                  result.format,
-              }
-            );
-
-            resolve(result);
-          }
-        );
-
-      uploadStream.end(buffer);
-    }
-  );
+  return result;
 }
+
 
 
 export async function POST(request) {

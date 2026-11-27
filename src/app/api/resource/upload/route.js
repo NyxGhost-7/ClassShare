@@ -1,509 +1,682 @@
 
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
+import { randomInt, randomUUID } from "node:crypto";
 
 import { connectDB } from "../../../../lib/mongodb";
 import { authOptions } from "../../../../lib/auth";
-import cloudinary from "../../../../lib/cloudinary";
-
 import Resource from "../../../../models/Resource";
 import Classroom from "../../../../models/Classroom";
 
 export const runtime = "nodejs";
 
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_FILES = 20;
+const CLOUDINARY_FOLDER = "classshare/resources";
+
+// ==========================================
+// 1. DETECT RESOURCE TYPE
+// ==========================================
 
 function getResourceType(file) {
-  const fileName =
-    file.name?.toLowerCase() || "";
+  const fileName = file.name?.toLowerCase() || "";
+  const mimeType = file.type?.toLowerCase() || "";
 
-  const mimeType =
-    file.type?.toLowerCase() || "";
-
-  // Images
   if (
     mimeType.startsWith("image/") ||
-    /\.(jpg|jpeg|png|webp|gif)$/i.test(
-      fileName
-    )
+    /\.(jpg|jpeg|png|webp|gif)$/i.test(fileName)
   ) {
     return "image";
   }
 
-  // Videos
   if (
     mimeType.startsWith("video/") ||
-    /\.(mp4|webm|mov|mkv)$/i.test(
-      fileName
-    )
+    /\.(mp4|webm|mov|mkv)$/i.test(fileName)
   ) {
     return "video";
   }
 
-  // Documents
-  if (fileName.endsWith(".pdf")) {
-    return "pdf";
-  }
-
-  if (fileName.endsWith(".doc")) {
-    return "doc";
-  }
-
-  if (fileName.endsWith(".docx")) {
-    return "docx";
-  }
-
-  if (fileName.endsWith(".ppt")) {
-    return "ppt";
-  }
-
-  if (fileName.endsWith(".pptx")) {
-    return "pptx";
-  }
+  if (fileName.endsWith(".pdf")) return "pdf";
+  if (fileName.endsWith(".doc")) return "doc";
+  if (fileName.endsWith(".docx")) return "docx";
+  if (fileName.endsWith(".ppt")) return "ppt";
+  if (fileName.endsWith(".pptx")) return "pptx";
 
   return "other";
 }
 
+// ==========================================
+// 2. GENERATE UNIQUE PUBLIC ID
+// ==========================================
 
 function createPublicId(fileName) {
   const extension = fileName.includes(".")
-    ? "." +
-      fileName
-        .split(".")
-        .pop()
-        .toLowerCase()
+    ? `.${fileName.split(".").pop().toLowerCase()}`
     : "";
 
-  const baseName =
-    fileName
-      .replace(/\.[^/.]+$/, "")
-      .replace(
-        /[^a-zA-Z0-9-_]/g,
-        "-"
-      )
-      .replace(/-+/g, "-")
-      .replace(/^-|-$/g, "");
+  const baseName = fileName
+    .replace(/\.[^/.]+$/, "")
+    .replace(/[^a-zA-Z0-9-_]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
 
-  return `${baseName || "file"}-${Date.now()}${extension}`;
+  return `${baseName || "file"}-${Date.now()}-${randomUUID()}${extension}`;
 }
+
+// ==========================================
+// 3. GET CLOUDINARY ACCOUNTS
+// ==========================================
+
+function getCloudinaryAccounts() {
+  const accounts = [];
+
+  for (let i = 1; i <= 4; i++) {
+    const cloudName =
+      process.env[`CLOUDINARY_CLOUD_NAME_${i}`];
+
+    const apiKey =
+      process.env[`CLOUDINARY_API_KEY_${i}`];
+
+    const apiSecret =
+      process.env[`CLOUDINARY_API_SECRET_${i}`];
+
+    const hasAny = Boolean(
+      cloudName || apiKey || apiSecret
+    );
+
+    const hasAll = Boolean(
+      cloudName && apiKey && apiSecret
+    );
+
+    if (hasAny && !hasAll) {
+      throw new Error(
+        `Cloudinary account ${i} is incomplete`
+      );
+    }
+
+    if (hasAll) {
+      accounts.push({
+        id: `cloudinary-${i}`,
+        cloudName,
+        apiKey,
+        apiSecret
+      });
+    }
+  }
+
+  if (!accounts.length) {
+    throw new Error(
+      "No Cloudinary accounts configured"
+    );
+  }
+
+  return accounts;
+}
+
+// ==========================================
+// 4. RANDOM CLOUDINARY ACCOUNT
+// ==========================================
+
+function getRandomCloudinaryAccount() {
+  const accounts = getCloudinaryAccounts();
+
+  const selected =
+    accounts[randomInt(accounts.length)];
+
+  console.log("SELECTED CLOUDINARY:", {
+    accountId: selected.id,
+    cloudName: selected.cloudName
+  });
+
+  return selected;
+}
+
+// ==========================================
+// 5. UPLOAD TO CLOUDINARY
+// ==========================================
 
 async function uploadToCloudinary(
   buffer,
   resourceType,
   originalFileName
 ) {
-  /*
-   * Cloudinary:
-   *
-   * image → images + PDFs
-   * video → videos
-   * raw   → DOC/DOCX/PPT/PPTX/etc.
-   */
+  const account = getRandomCloudinaryAccount();
 
-  let cloudinaryResourceType =
-    "raw";
+  let cloudinaryResourceType = "raw";
 
-  // IMAGE
-  if (resourceType === "image") {
+  if (resourceType === "image" || resourceType === "pdf") {
     cloudinaryResourceType = "image";
-  }
-
-  // PDF
-  else if (resourceType === "pdf") {
-    cloudinaryResourceType = "image";
-  }
-
-  // VIDEO
-  else if (resourceType === "video") {
+  } else if (resourceType === "video") {
     cloudinaryResourceType = "video";
   }
 
-  let publicId;
-
-  /*
-   * Only raw files receive a custom
-   * public_id with their extension.
-   */
-
-  if (
+  const publicId =
     cloudinaryResourceType === "raw"
-  ) {
-    publicId =
-      createPublicId(
-        originalFileName
-      );
+      ? createPublicId(originalFileName)
+      : null;
+
+  const formData = new FormData();
+
+  formData.append(
+    "file",
+    new Blob([buffer]),
+    originalFileName
+  );
+
+  formData.append(
+    "folder",
+    CLOUDINARY_FOLDER
+  );
+
+  if (publicId) {
+    formData.append("public_id", publicId);
+  } else {
+    formData.append("use_filename", "true");
+    formData.append("unique_filename", "true");
   }
 
-  console.log(
-    "CLOUDINARY UPLOAD:",
-    {
-      detectedType: resourceType,
-      cloudinaryResourceType,
-      publicId,
-    }
-  );
+  const endpoint =
+    `https://api.cloudinary.com/v1_1/${encodeURIComponent(account.cloudName)}/${cloudinaryResourceType}/upload`;
 
-  return new Promise(
-    (resolve, reject) => {
-      const uploadStream =
-        cloudinary.uploader.upload_stream(
-          {
-            folder:
-              "classshare/resources",
+  const authorization = Buffer.from(
+    `${account.apiKey}:${account.apiSecret}`
+  ).toString("base64");
 
-            resource_type:
-              cloudinaryResourceType,
+  console.log("CLOUDINARY UPLOAD REQUEST:", {
+    accountId: account.id,
+    cloudName: account.cloudName,
+    resourceType: cloudinaryResourceType,
+    fileName: originalFileName
+  });
 
-            ...(publicId && {
-              public_id: publicId,
-            }),
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Basic ${authorization}`
+    },
+    body: formData
+  });
 
-            /*
-             * Raw:
-             * use our own public ID
-             *
-             * Image/video:
-             * Cloudinary generates ID
-             */
+  const responseText = await response.text();
 
-            use_filename:
-              cloudinaryResourceType !==
-              "raw",
+  let result = null;
 
-            unique_filename:
-              cloudinaryResourceType !==
-              "raw",
-          },
+  try {
+    result = responseText
+      ? JSON.parse(responseText)
+      : null;
+  } catch {
+    // Invalid JSON response
+  }
 
-          (error, result) => {
-            if (error) {
-              console.error(
-                "CLOUDINARY UPLOAD ERROR:",
-                error
-              );
+  if (!response.ok) {
+    const message =
+      result?.error?.message ||
+      responseText ||
+      `Cloudinary HTTP ${response.status}`;
 
-              reject(error);
-              return;
-            }
+    console.error("CLOUDINARY UPLOAD FAILED:", {
+      accountId: account.id,
+      cloudName: account.cloudName,
+      status: response.status,
+      message
+    });
 
-            console.log(
-              "CLOUDINARY UPLOAD SUCCESS:",
-              {
-                resource_type:
-                  result.resource_type,
+    const error = new Error(message);
+    error.http_code = response.status;
 
-                secure_url:
-                  result.secure_url,
+    throw error;
+  }
 
-                public_id:
-                  result.public_id,
+  if (
+    !result?.secure_url ||
+    !result?.public_id ||
+    !result?.resource_type
+  ) {
+    throw new Error(
+      "Cloudinary returned invalid upload information"
+    );
+  }
 
-                format:
-                  result.format,
-              }
-            );
+  console.log("CLOUDINARY UPLOAD SUCCESS:", {
+    accountId: account.id,
+    cloudName: account.cloudName,
+    publicId: result.public_id,
+    resourceType: result.resource_type
+  });
 
-            resolve(result);
-          }
-        );
-
-      uploadStream.end(buffer);
-    }
-  );
+  return {
+    result,
+    account
+  };
 }
 
+// ==========================================
+// 6. CLEANUP CLOUDINARY FILE
+// ==========================================
 
-export async function POST(
-  request
-) {
+async function cleanupCloudinary(upload) {
+  if (
+    !upload?.result?.public_id ||
+    !upload?.account
+  ) {
+    return;
+  }
+
+  const { result, account } = upload;
+
+  try {
+    const formData = new FormData();
+
+    formData.append(
+      "public_id",
+      result.public_id
+    );
+
+    formData.append(
+      "invalidate",
+      "true"
+    );
+
+    const endpoint =
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(account.cloudName)}/${result.resource_type}/destroy`;
+
+    const authorization = Buffer.from(
+      `${account.apiKey}:${account.apiSecret}`
+    ).toString("base64");
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Basic ${authorization}`
+      },
+      body: formData
+    });
+
+    const responseText = await response.text();
+
+    let data = null;
+
+    try {
+      data = responseText
+        ? JSON.parse(responseText)
+        : null;
+    } catch {
+      // Invalid JSON response
+    }
+
+    if (!response.ok || data?.result !== "ok") {
+      console.error("CLOUDINARY CLEANUP FAILED:", {
+        accountId: account.id,
+        cloudName: account.cloudName,
+        publicId: result.public_id,
+        status: response.status,
+        response: data || responseText
+      });
+
+      return;
+    }
+
+    console.log("CLOUDINARY CLEANUP SUCCESS:", {
+      accountId: account.id,
+      publicId: result.public_id
+    });
+
+  } catch (error) {
+    console.error("CLOUDINARY CLEANUP ERROR:", {
+      accountId: account.id,
+      message: error.message
+    });
+  }
+}
+
+// ==========================================
+// 7. MAIN POST API
+// ==========================================
+
+export async function POST(request) {
   try {
     await connectDB();
-    const session =
-      await getServerSession(
-        authOptions
-      );
 
-  let userId = session?.user?.id
-  ? session.user.id.toString()
-  : null;
+    // AUTHENTICATION
 
-    if (session?.user?.id) {
-      userId =session?.user?.id
-  ? session.user.id.toString()
-  : null;
+    const session = await getServerSession(
+      authOptions
+    );
+
+    const userId = session?.user?.id
+      ? session.user.id.toString()
+      : null;
+
+    // FORM DATA
+
+    const formData = await request.formData();
+
+    let rawFiles = formData.getAll("files");
+
+    // Legacy single-file support
+
+    if (rawFiles.length === 0) {
+      const singleFile = formData.get("file");
+
+      if (singleFile !== null) {
+        rawFiles = [singleFile];
+      }
     }
 
-    const formData =
-      await request.formData();
+    const files = rawFiles.filter(
+      (item) =>
+        typeof item !== "string" &&
+        item &&
+        typeof item.arrayBuffer === "function"
+    );
 
-    const file =
-      formData.get("file");
-
-    const title =
-      formData.get("title");
+    const descriptionValue =
+      formData.get("description");
 
     const description =
-      formData.get(
-        "description"
-      ) || "";
+      typeof descriptionValue === "string"
+        ? descriptionValue
+        : "";
+
+    const classroomIdValue =
+      formData.get("classroomId");
 
     const classroomId =
-      formData.get(
-        "classroomId"
-      );
+      typeof classroomIdValue === "string"
+        ? classroomIdValue
+        : "";
 
-    if (!file) {
+    // ======================================
+    // TITLE HANDLING
+    // ======================================
+
+    let titles = [];
+
+    const rawTitles = formData.get("titles");
+
+    if (rawTitles !== null) {
+      if (typeof rawTitles !== "string") {
+        return NextResponse.json(
+          { message: "Invalid titles format" },
+          { status: 400 }
+        );
+      }
+
+      try {
+        titles = JSON.parse(rawTitles);
+      } catch {
+        return NextResponse.json(
+          { message: "Invalid titles JSON" },
+          { status: 400 }
+        );
+      }
+
+    } else if (files.length === 1) {
+      const singleTitle = formData.get("title");
+
+      titles = [
+        typeof singleTitle === "string"
+          ? singleTitle
+          : ""
+      ];
+    }
+
+    // ======================================
+    // VALIDATION
+    // ======================================
+
+    if (!files.length) {
+      return NextResponse.json(
+        { message: "At least one file is required" },
+        { status: 400 }
+      );
+    }
+
+    if (rawFiles.length !== files.length) {
+      return NextResponse.json(
+        { message: "Invalid file data received" },
+        { status: 400 }
+      );
+    }
+
+    if (files.length > MAX_FILES) {
       return NextResponse.json(
         {
-          message:
-            "File is required",
+          message: `Maximum ${MAX_FILES} files allowed`
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
 
     if (
-      !title ||
-      !title.trim()
+      !Array.isArray(titles) ||
+      titles.length !== files.length ||
+      !titles.every(
+        (title) =>
+          typeof title === "string" &&
+          title.trim().length > 0
+      )
     ) {
       return NextResponse.json(
         {
           message:
-            "Title is required",
+            "A valid title is required for every file"
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
 
-    if (!classroomId) {
+    if (!/^[a-f\d]{24}$/i.test(classroomId)) {
       return NextResponse.json(
-        {
-          message:
-            "Classroom ID is required",
-        },
-        {
-          status: 400,
-        }
+        { message: "Invalid classroom ID" },
+        { status: 400 }
       );
     }
 
-    const MAX_FILE_SIZE =
-      10 * 1024 * 1024;
+    for (const file of files) {
+      if (file.size <= 0) {
+        return NextResponse.json(
+          { message: `${file.name} is empty` },
+          { status: 400 }
+        );
+      }
 
-    if (
-      file.size >
-      MAX_FILE_SIZE
-    ) {
-      return NextResponse.json(
-        {
-          message:
-            "File size must be less than 10MB",
-        },
-        {
-          status: 400,
-        }
-      );
+      if (file.size > MAX_FILE_SIZE) {
+        return NextResponse.json(
+          {
+            message:
+              `${file.name} exceeds the 10MB limit`
+          },
+          { status: 400 }
+        );
+      }
     }
 
-    const classroom =
-      await Classroom.findById(
-        classroomId
-      );
+    // CHECK CLOUDINARY CONFIGURATION
+
+    getCloudinaryAccounts();
+
+    // ======================================
+    // FIND CLASSROOM
+    // ======================================
+
+    const classroom = await Classroom.findById(
+      classroomId
+    );
 
     if (!classroom) {
       return NextResponse.json(
-        {
-          message:
-            "Classroom not found",
-        },
-        {
-          status: 404,
-        }
+        { message: "Classroom not found" },
+        { status: 404 }
       );
     }
+
+    // ======================================
+    // AUTHORIZATION
+    // ======================================
 
     const isPublic =
-      classroom.privacy ===
-      "public";
+      classroom.privacy === "public";
 
-    const isHost =
-      Boolean(
-        userId &&
-        classroom.host?.toString() ===
-          userId
-      );
+    const isHost = Boolean(
+      userId &&
+      classroom.host?.toString() === userId
+    );
 
-    const isMember =
-      Boolean(
-        userId &&
-        classroom.members?.some(
-          (member) =>
-            member.toString() ===
-            userId
-        )
-      );
+    const isMember = Boolean(
+      userId &&
+      classroom.members?.some(
+        (member) =>
+          member.toString() === userId
+      )
+    );
 
-    if (
-      !isPublic &&
-      !isHost &&
-      !isMember
-    ) {
+    if (!isPublic && !isHost && !isMember) {
       return NextResponse.json(
         {
           message:
-            "You must be a member of this private classroom to upload resources",
+            "You must be a member of this private classroom to upload resources"
         },
-        {
-          status: 403,
-        }
+        { status: 403 }
       );
     }
 
-    const type =
-      getResourceType(file);
+    // ======================================
+    // SEQUENTIAL FILE UPLOAD
+    // ======================================
 
-    console.log(
-      "UPLOAD DETAILS:",
-      {
-        fileName:
-          file.name,
+    const resources = [];
+    const failures = [];
 
-        mimeType:
-          file.type,
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const title = titles[i].trim();
 
-        detectedType:
+      let uploaded = null;
+
+      try {
+        console.log("UPLOAD DETAILS:", {
+          fileName: file.name,
+          title,
+          mimeType: file.type,
+          size: file.size,
+          userId: userId || "anonymous",
+          classroomPrivacy: classroom.privacy
+        });
+
+        const type = getResourceType(file);
+
+        const bytes = await file.arrayBuffer();
+
+        const buffer = Buffer.from(bytes);
+
+        // Random Cloudinary account for each file
+
+        uploaded = await uploadToCloudinary(
+          buffer,
+          type,
+          file.name
+        );
+
+        const uploadResult = uploaded.result;
+
+        // SAVE TO MONGODB
+
+        const resource = await Resource.create({
+          title,
+
+          description: description.trim(),
+
           type,
 
-        size:
-          file.size,
+          url: uploadResult.secure_url,
 
-        authenticatedUser:
-          userId || "anonymous",
+          publicId: uploadResult.public_id,
 
-        classroomPrivacy:
-          classroom.privacy,
-      }
-    );
+          resourceType: uploadResult.resource_type,
 
-    const bytes =
-      await file.arrayBuffer();
+          originalName: file.name,
 
-    const buffer =
-      Buffer.from(bytes);
+          classroom: classroomId,
 
-    const uploadResult =
-      await uploadToCloudinary(
-        buffer,
-        type,
-        file.name
-      );
+          uploadedBy: userId || null,
 
+          size: file.size,
 
-    if (
-      !uploadResult?.secure_url ||
-      !uploadResult?.public_id
-    ) {
-      console.error(
-        "INVALID CLOUDINARY RESPONSE:",
-        uploadResult
-      );
+          cloudName: uploaded.account.cloudName,
 
-      return NextResponse.json(
-        {
-          message:
-            "Cloudinary upload completed but returned invalid file information",
-        },
-        {
-          status: 500,
+          cloudinaryAccountId: uploaded.account.id
+
+          // No expiresAt
+        });
+
+        resources.push(resource);
+
+        console.log("RESOURCE CREATED:", {
+          id: resource._id.toString(),
+          title: resource.title,
+          cloudName: uploaded.account.cloudName,
+          accountId: uploaded.account.id
+        });
+
+      } catch (error) {
+        console.error(
+          `UPLOAD FAILED: ${file.name}`,
+          {
+            message: error.message,
+            http_code: error.http_code
+          }
+        );
+
+        // Cleanup only when Cloudinary had uploaded successfully
+
+        if (uploaded) {
+          await cleanupCloudinary(uploaded);
         }
-      );
+
+        failures.push({
+          fileName: file.name,
+          title,
+          message:
+            error.message || "Upload failed"
+        });
+      }
     }
 
-    const resource =
-      await Resource.create({
-        title:
-          title.trim(),
+    // ======================================
+    // FINAL RESPONSE
+    // ======================================
 
-        description:
-          description.trim(),
+    const hasFailures = failures.length > 0;
 
-        type,
-
-        url:
-          uploadResult.secure_url,
-
-        publicId:
-          uploadResult.public_id,
-
-        resourceType:
-          uploadResult.resource_type,
-
-        originalName:
-          file.name,
-
-        classroom:
-          classroomId,
-
- 
-
-        uploadedBy:
-          userId || null,
-
-        size:
-          file.size,
-
-        expiresAt:
-          new Date(
-            Date.now() +
-              30 *
-                24 *
-                60 *
-                60 *
-                1000
-          ),
-      });
-
-    console.log(
-      "RESOURCE CREATED:",
-      {
-        id:
-          resource._id,
-
-        title:
-          resource.title,
-
-        type:
-          resource.type,
-
-        originalName:
-          resource.originalName,
-
-        publicId:
-          resource.publicId,
-
-        resourceType:
-          resource.resourceType,
-
-        uploadedBy:
-          resource.uploadedBy ||
-          "anonymous",
-      }
-    );
+    const status = hasFailures
+      ? resources.length > 0
+        ? 207
+        : 500
+      : 201;
 
     return NextResponse.json(
       {
-        message:
-          "File uploaded successfully",
+        message: hasFailures
+          ? resources.length > 0
+            ? "Upload completed with some failures"
+            : "All file uploads failed"
+          : "All files uploaded successfully",
 
-        resource,
+        total: files.length,
+
+        uploaded: resources.length,
+
+        failed: failures.length,
+
+        resources,
+
+        failures
       },
-      {
-        status: 201,
-      }
+      { status }
     );
+
   } catch (error) {
     console.error(
       "UPLOAD RESOURCE ERROR:",
@@ -513,14 +686,9 @@ export async function POST(
     return NextResponse.json(
       {
         message:
-          error.message ||
-          "Upload failed",
+          error.message || "Upload failed"
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }
-
-
