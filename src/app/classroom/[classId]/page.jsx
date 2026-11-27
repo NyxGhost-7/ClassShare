@@ -62,14 +62,14 @@ export default function ClassroomPage() {
           cache: "no-store",
         }
       );
-      console.log(resourceResponse)
+   
       const classroomResponse = await fetch(
         `/api/classroom?id=${classroomId}`,
         {
           cache: "no-store",
         }
       );
-      console.log(classroomResponse)
+     
      const classroomData = await parseApiResponse(
   classroomResponse,
   "/api/classroom"

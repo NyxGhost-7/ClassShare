@@ -6,8 +6,8 @@ import ResourceCard from '@/components/ResourceCard';
 import EmptyState from './EmptyState';
 const Main = ({classroom,copied,copyLink,resources,session ,setResources,classroomId}) => {
   return (
-    <main className="mx-auto max-w-6xl px-6 py-10 lg:px-8">
-         <ClassRoomPageHeader classroom={classroom} copied={copied} copyLink={copyLink} classroomId={classroomId} />
+    <main className="mx-auto max-w-6xl px-6  lg:px-8">
+         {/* <ClassRoomPageHeader classroom={classroom} copied={copied} copyLink={copyLink} classroomId={classroomId} /> */}
 
        <ResourceHeader  classroomId={classroomId} />
 
@@ -61,7 +61,10 @@ const Main = ({classroom,copied,copyLink,resources,session ,setResources,classro
           )}
 
         </section>
+        <div className="mt-10">
+           <ClassRoomPageHeader  classroom={classroom} copied={copied} copyLink={copyLink} classroomId={classroomId} />
 
+</div>
       </main>
   )
 }

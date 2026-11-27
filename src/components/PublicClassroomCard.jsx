@@ -48,7 +48,7 @@ export default function PublicClassroomCard({
     : null;
 
   return (
-    <article className="group relative flex h-full flex-col overflow-hidden rounded-lg border border-white/10 bg-[#000000] p-5 transition-all duration-300 hover:-translate-y-1 hover:border-white/20 hover:bg-white/10 hover:shadow-[0_16px_50px_rgba(0,0,0,0.45)] sm:p-6">
+    <article onClick={onOpen} className="group relative cursor-pointer flex h-full flex-col overflow-hidden rounded-lg border border-white/10 bg-[#000000] p-5 transition-all duration-300 hover:-translate-y-1 hover:border-white/20 hover:bg-white/10 hover:shadow-[0_16px_50px_rgba(0,0,0,0.45)] sm:p-6">
 
       {/* Background glow */}
      
@@ -63,21 +63,21 @@ export default function PublicClassroomCard({
             <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-emerald-400">
               Public   
             </span>
+
           </div>
+          <div>
+            <h3
+            title={classroomName}
+            className="line-clamp-1 text-l font-bold tracking-tight text-white transition-colors group-hover:text-emerald-50 sm:text-2xl"
+          >
+            {classroomName}
+          </h3></div>
 
          
         </div>
 
         {/* Classroom information */}
-        <div className="mt-7">
-          <h3
-            title={classroomName}
-            className="line-clamp-1 text-xl font-bold tracking-tight text-white transition-colors group-hover:text-emerald-50 sm:text-2xl"
-          >
-            {classroomName}
-          </h3>
-
-        </div>
+    
 
         {/* Host */}
         <div className="mt-6 flex items-center gap-3">
