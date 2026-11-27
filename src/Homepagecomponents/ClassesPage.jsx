@@ -42,7 +42,7 @@ const ClassesPage = ({loading , classrooms,error, loadPublicClassrooms}) => {
         {!loading &&
           !error &&
           classrooms.length > 0 && (
-           <div className="mt-10 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+           <div className="mt-10 grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
   {classrooms.map((classroom) => (
     <PublicClassroomCard
       key={classroom._id}
