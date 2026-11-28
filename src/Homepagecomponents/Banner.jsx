@@ -75,6 +75,19 @@ const Banner = () => {
           Explore Classrooms
         </button>
 
+           <button
+          type="button"
+          onClick={()=> router.push("/drop")}
+          className="group inline-flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-7 py-4 font-poppins text-sm font-semibold text-white backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:border-white/20 hover:bg-white/[0.08] sm:text-base"
+        >
+          <BookOpen
+            size={18}
+            className="text-white/60 transition-colors group-hover:text-pink-400"
+          />
+
+         Drop
+        </button>
+
         {/* Description */}
         <button
           type="button"
