@@ -103,9 +103,6 @@ export default function DropExperience({
     );
   }
 
-  // ======================================
-  // RECEIVER DATA CHANNEL
-  // ======================================
 
   function setupReceiverChannel(channel) {
     receiverRef.current = createFileReceiver({
