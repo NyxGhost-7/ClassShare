@@ -1,12 +1,13 @@
 
 import redis from "@/lib/redis";
+import "@/models/User";
 import Classroom from "@/models/Classroom";
 import { connectDB } from "@/lib/mongodb";
 
 export const CACHE_KEY = "public:classrooms";
 export const CACHE_TTL = 60;
 
-// 1. Fetch classrooms from MongoDB
+// 1. Fetch public classrooms from MongoDB
 export async function fetchPublicClassroomsFromDB() {
   await connectDB();
 
@@ -44,7 +45,7 @@ export function serializeClassroom(classroom) {
   };
 }
 
-// 3. Read cache
+// 3. Read Redis cache
 export async function readClassroomCache() {
   const data = await redis.get(CACHE_KEY);
 
@@ -56,12 +57,13 @@ export async function readClassroomCache() {
     return typeof data === "string"
       ? JSON.parse(data)
       : data;
-  } catch {
+  } catch (error) {
+    console.error("INVALID CLASSROOM CACHE:", error);
     return null;
   }
 }
 
-// 4. Write cache
+// 4. Write Redis cache
 export async function writeClassroomCache(classrooms) {
   await redis.set(
     CACHE_KEY,
@@ -70,7 +72,7 @@ export async function writeClassroomCache(classrooms) {
   );
 }
 
-// 5. Rebuild cache from MongoDB
+// 5. Rebuild cache
 export async function rebuildClassroomCache() {
   const docs = await fetchPublicClassroomsFromDB();
 
@@ -81,73 +83,7 @@ export async function rebuildClassroomCache() {
   return serialized;
 }
 
-// 6. MAIN FUNCTION: Cache HIT / MISS handling
-// export async function getPublicClassrooms() {
-
-//   // Try Redis first
-//   try {
-//     const cachedData = await readClassroomCache();
-
-//     // Cache HIT
-//     if (cachedData !== null) {
-//       console.log("Redis: CACHE HIT");
-//       return cachedData;
-//     }
-
-//     console.log("Redis: CACHE MISS");
-
-//   } catch (error) {
-//     console.error("Redis GET error:", error);
-//   }
-
-//   // Cache MISS or Redis failure → MongoDB
-//   const docs = await fetchPublicClassroomsFromDB();
-
-//   const classrooms = docs.map(serializeClassroom);
-
-//   // Try storing data in Redis
-//   try {
-//     await writeClassroomCache(classrooms);
-//     console.log("Redis: CACHE UPDATED");
-//   } catch (error) {
-//     console.error("Redis SET error:", error);
-//   }
-
-//   // Always return MongoDB data
-//   return classrooms;
-// }
-// export async function getPublicClassrooms() {
-//   try {
-//     const cachedData = await readClassroomCache();
-
-//     if (cachedData !== null) {
-//       console.log("REDIS CACHE HIT");
-//       console.log("CACHED CLASSROOM COUNT:", cachedData.length);
-
-//       return cachedData;
-//     }
-
-//     console.log("REDIS CACHE MISS");
-//   } catch (error) {
-//     console.error("REDIS GET ERROR:", error);
-//   }
-
-//   const docs = await fetchPublicClassroomsFromDB();
-
-//   const classrooms = docs.map(serializeClassroom);
-
-//   console.log("MONGODB CLASSROOM COUNT:", classrooms.length);
-
-//   try {
-//     await writeClassroomCache(classrooms);
-
-//     console.log("REDIS CACHE UPDATED");
-//   } catch (error) {
-//     console.error("REDIS SET ERROR:", error);
-//   }
-
-//   return classrooms;
-// }
+// 6. Get public classrooms
 export async function getPublicClassrooms() {
   try {
     const cachedData = await readClassroomCache();
@@ -162,17 +98,13 @@ export async function getPublicClassrooms() {
     console.error("REDIS READ ERROR:", error);
   }
 
-  // Fetch ALL existing public classrooms from MongoDB
   const docs = await fetchPublicClassroomsFromDB();
-
   const classrooms = docs.map(serializeClassroom);
 
   console.log("MONGODB PUBLIC CLASSROOMS:", classrooms.length);
 
-  // Save all classrooms in Redis
   try {
     await writeClassroomCache(classrooms);
-
     console.log("REDIS CACHE SUCCESSFULLY BUILT");
   } catch (error) {
     console.error("REDIS WRITE ERROR:", error);
@@ -185,7 +117,8 @@ export async function getPublicClassrooms() {
 export async function invalidateClassroomCache() {
   try {
     await redis.del(CACHE_KEY);
+    console.log("CLASSROOM CACHE INVALIDATED");
   } catch (error) {
-    console.error("Redis DEL error:", error);
+    console.error("REDIS DEL ERROR:", error);
   }
 }
