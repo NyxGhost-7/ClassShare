@@ -137,9 +137,6 @@ function UploadContent() {
     );
   };
 
-  // --------------------------------------
-  // REMOVE FILE FROM QUEUE
-  // --------------------------------------
 
   const removeFromQueue = (fileId) => {
     setFiles((previous) =>
@@ -152,9 +149,6 @@ function UploadContent() {
     );
   };
 
-  // --------------------------------------
-  // READ API RESPONSE SAFELY
-  // --------------------------------------
 
   const readApiResponse = async (response) => {
     const contentType = response.headers.get("content-type") || "";
@@ -168,10 +162,6 @@ function UploadContent() {
       responseText || `Server error: ${response.status}`
     );
   };
-
-  // --------------------------------------
-  // UPLOAD QUEUE ONE FILE AT A TIME
-  // --------------------------------------
 
   const uploadQueue = async () => {
     if (!files.length) {
@@ -287,9 +277,6 @@ function UploadContent() {
     }
   };
 
-  // --------------------------------------
-  // FORM SUBMIT: FILE QUEUE OR LINK
-  // --------------------------------------
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -354,10 +341,6 @@ function UploadContent() {
     }
   };
 
-  // --------------------------------------
-  // QUEUE STATUS UI
-  // --------------------------------------
-
   const getStatus = (status) => {
     switch (status) {
       case "detecting":
@@ -407,40 +390,19 @@ function UploadContent() {
           Back to Classroom
         </button>
 
-        <div className="rounded-3xl border border-white/10 bg-white/[0.04] p-6 sm:p-8">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/5 text-white">
-            <Upload size={24} />
-          </div>
+        <div className="rounded-l border border-white/20 bg-black/[0.42] p-6 sm:p-8">
+          
 
-          <h1 className="mt-6 text-3xl font-black">Add Resource</h1>
+          <h1 className="mt-6 text-3xl text-center font-black">Add Resource</h1>
 
-          <p className="mt-2 text-slate-400">
+          <p className="mt-2 text-center text-slate-400">
             Add multiple study files to a queue or share a useful link.
           </p>
 
           {/* Upload mode */}
-          <div className="mt-8 grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                setMode("file");
-                setError("");
-              }}
-              disabled={loading}
-              className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-sm font-semibold transition ${
-                mode === "file"
-                  ? "border-white bg-white text-black"
-                  : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10"
-              }`}
-            >
-              <FileUp size={17} />
-              Upload Files
-            </button>
+         
 
-          
-          </div>
-
-          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+          <form onSubmit={handleSubmit}  className="mt-8 space-y-5">
             {/* FILE QUEUE */}
             {mode === "file" && (
               <div className="space-y-5">
